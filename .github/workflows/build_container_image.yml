@@ -1,57 +1,98 @@
 name: build and publish container
 
 on:
+  # Every branch builds and publishes under its own tag; only main gets :latest
   push:
-    branches:
-    - main
+  # Weekly rebuild (runs on the default branch) so base-image fixes ship
+  # without a code change
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
 
 env:
-  DOCKER_HUB_ORGANIZATION: ${{ vars.DOCKER_HUB_ORGANIZATION }}
+  # Falls back to a throwaway namespace when the var is unset, so the unpublished
+  # build below still produces a valid (lowercase) image reference on a fork.
+  DOCKER_HUB_ORGANIZATION: ${{ vars.DOCKER_HUB_ORGANIZATION || 'local' }}
   DOCKER_HUB_REPOSITORY: opey
 
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # Mapped to env so the publishing steps can gate on its presence: secrets.*
+      # cannot be read in an `if:`, env can. Empty on forks and on repos that have
+      # not configured Docker Hub, so publishing skips instead of failing login.
+      DOCKER_HUB_TOKEN: ${{ secrets.DOCKER_HUB_TOKEN }}
     steps:
-      - name: Extract branch name
-        shell: bash
-        run: echo "branch=$(echo ${GITHUB_REF#refs/heads/})" >>$GITHUB_OUTPUT
-        id: extract_branch
       - uses: actions/checkout@v4
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ github.sha }}
-          path: push/
 
-      - name: Build container image with latest tag
+      - name: Derive the image tag from the branch name
         run: |
-          docker build .  --tag docker.io/${{ env.DOCKER_HUB_ORGANIZATION }}/${{ env.DOCKER_HUB_REPOSITORY }}:$GITHUB_SHA --tag docker.io/${{ env.DOCKER_HUB_ORGANIZATION }}/${{ env.DOCKER_HUB_REPOSITORY }}:${{ steps.extract_branch.outputs.branch }} --tag docker.io/${{ env.DOCKER_HUB_ORGANIZATION }}/${{ env.DOCKER_HUB_REPOSITORY }}:latest
+          echo "IMAGE_TAG=${GITHUB_REF_NAME//\//-}" >> "$GITHUB_ENV"
+          echo "Branch ${GITHUB_REF_NAME} publishes as tag ${GITHUB_REF_NAME//\//-}"
+
+      # Unguarded: building is what proves the Dockerfile still works, so it has to
+      # run on forks and on every branch, whether or not the result gets published.
+      - name: Build container image
+        run: |
+          IMAGE=docker.io/${{ env.DOCKER_HUB_ORGANIZATION }}/${{ env.DOCKER_HUB_REPOSITORY }}
+          if [ "${{ github.ref }}" == "refs/heads/main" ]; then
+            echo "Release branch build - tagging :latest"
+            docker build . --tag $IMAGE:$GITHUB_SHA --tag $IMAGE:$IMAGE_TAG --tag $IMAGE:latest
+          else
+            echo "Non-release branch build - no :latest tag"
+            docker build . --tag $IMAGE:$GITHUB_SHA --tag $IMAGE:$IMAGE_TAG
+          fi
+
+      - name: Scan image for fixable HIGH/CRITICAL vulnerabilities (blocks push)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            docker.io/aquasec/trivy:0.69.3@sha256:bcc376de8d77cfe086a917230e818dc9f8528e3c852f7b1aff648949b6258d1c \
+            image --scanners vuln --exit-code 1 --ignore-unfixed --severity CRITICAL,HIGH \
+            docker.io/${{ env.DOCKER_HUB_ORGANIZATION }}/${{ env.DOCKER_HUB_REPOSITORY }}:$GITHUB_SHA
+
+      # Publishing needs Docker Hub and cosign credentials. Forks that have not configured
+      # them skip these steps, so the build and scan above still validate every push.
       - name: Log in to Docker Hub
+        if: env.DOCKER_HUB_TOKEN != ''
         uses: docker/login-action@v3
         with:
           registry: docker.io
           username: ${{ secrets.DOCKER_HUB_USERNAME }}
           password: ${{ secrets.DOCKER_HUB_TOKEN }}
-      - name: Deploy container image without latest tag
+
+      - name: Push container image
+        if: env.DOCKER_HUB_TOKEN != ''
         run: |
           docker push docker.io/${{ env.DOCKER_HUB_ORGANIZATION }}/${{ env.DOCKER_HUB_REPOSITORY }} --all-tags
-          echo docker ${{ env.DOCKER_HUB_REPOSITORY }} without tag done
-      - uses: sigstore/cosign-installer@main
+          echo docker ${{ env.DOCKER_HUB_REPOSITORY }} push done
+
+      # Pinned to a commit hash rather than @main: this job holds the signing key,
+      # so a moving tag here would be a supply-chain hole.
+      - uses: sigstore/cosign-installer@4d14d7f17e7112af04ea6108fbb4bfc714c00390  # v3.7.0
+        if: env.DOCKER_HUB_TOKEN != ''
+
       - name: Write signing key to disk (only needed for `cosign sign --key`)
+        if: env.DOCKER_HUB_TOKEN != ''
         env:
           COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
         run: printf '%s\n' "$COSIGN_PRIVATE_KEY" > cosign.key
+
       - name: Sign container image with annotations from our environment
+        if: env.DOCKER_HUB_TOKEN != ''
         env:
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
         run: |
-          cosign sign -y --key cosign.key \
-            -a "repo=${{ github.repository }}" \
-            -a "workflow=${{ github.workflow }}" \
-            -a "ref=${{ github.sha }}" \
-            docker.io/${{ env.DOCKER_HUB_ORGANIZATION }}/${{ env.DOCKER_HUB_REPOSITORY }}:latest
-
-
-
-
+          IMAGE=docker.io/${{ env.DOCKER_HUB_ORGANIZATION }}/${{ env.DOCKER_HUB_REPOSITORY }}
+          TAGS="$IMAGE_TAG $GITHUB_SHA"
+          if [ "${{ github.ref }}" == "refs/heads/main" ]; then
+            TAGS="$TAGS latest"
+          fi
+          for tag in $TAGS; do
+            cosign sign -y --key cosign.key \
+              -a "repo=${{ github.repository }}" \
+              -a "workflow=${{ github.workflow }}" \
+              -a "ref=${{ github.sha }}" \
+              $IMAGE:$tag
+          done
