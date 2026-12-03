@@ -25,6 +25,10 @@ COPY --from=builder ${VIRTUAL_ENV} ${VIRTUAL_ENV}
 
 COPY src ./src
 
+# The commit the image is built from, for GET /monitoring/telemetry
+ARG GIT_COMMIT=""
+ENV GIT_COMMIT=$GIT_COMMIT
+
 # mcp_servers.json is gitignored (deployment-specific) so it is not baked into
 # the image — mount it at /app/mcp_servers.json (see docker-compose.yml) or set
 # MCP_SERVERS_FILE to a mounted path. Without it, Opey loads no MCP tools.

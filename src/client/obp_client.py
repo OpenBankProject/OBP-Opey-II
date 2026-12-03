@@ -1,10 +1,12 @@
 from auth.auth import BaseAuth
+from utils import monitoring
 import aiohttp
 import asyncio
 import json
 import logging
 import os
 import re
+import time
 from urllib.parse import unquote
 
 from typing import Literal
@@ -133,6 +135,8 @@ class OBPClient:
             logger.info(f"OBP {method} request - No consent JWT (anonymous), URL: {url}")
         
         session = await self._get_session()
+        started = time.perf_counter()
+        status = None
         
         try:
             async with session.request(
@@ -142,8 +146,8 @@ class OBPClient:
                 json=body,
                 timeout=aiohttp.ClientTimeout(total=30)
             ) as response:
-                response_data = await response.json()
                 status = response.status
+                response_data = await response.json()
                 response_headers = dict(response.headers)
                 
                 logger.info(f"OBP {method} request: Response status {status} from {url}")
@@ -168,6 +172,9 @@ class OBPClient:
         except asyncio.TimeoutError as e:
             logger.error(f"OBP {method} request timed out for {url}: {e}")
             raise
+        finally:
+            # Telemetry: this call, by its outcome
+            monitoring.record_obp_api_call(status, time.perf_counter() - started)
 
     async def get(self, path: str, operation_id: str | None = None) -> OBPResponse:
         """
