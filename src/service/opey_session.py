@@ -225,7 +225,7 @@ class OpeySession:
         """
         Set up the model for the session.
         """
-        from agent.utils.model_factory import LLMProviders, get_available_models
+        from agent.utils.model_factory import LLMProviders, get_available_models, resolve_model, configured_model_name
         model_provider = os.getenv("MODEL_PROVIDER")
         if not model_provider:
             raise ValueError("MODEL_PROVIDER environment variable must be set")
@@ -234,24 +234,27 @@ class OpeySession:
             raise ValueError(f"Unsupported MODEL_PROVIDER: {model_provider}. Supported providers: {[provider.value for provider in LLMProviders]}")
         
         try:
-            
             available_models = get_available_models(LLMProviders(model_provider))
+            logger.info(f"Available models for provider {model_provider}: {available_models}")
         except RuntimeError as e:
-            logger.error(f"Error checking available models: {e}")
-            raise
-        
+            # Not fatal: the model is chosen below, and may come from the next provider in the size's list.
+            logger.warning(f"No {model_provider} model can be used now: {e}")
+
         logger.info(f"Using model provider: {model_provider}")
-        logger.info(f"Available models for provider {model_provider}: {available_models}")
         
-        model_name = os.getenv("MODEL_NAME")
-        if not model_name:
-            raise ValueError("MODEL_NAME environment variable must be set")
-        
-        if model_name not in available_models:
-            raise ValueError(f"MODEL_NAME {model_name} is not available for provider {model_provider}. Available models: {available_models}")
-        
-        logger.info(f"Using model: {model_name}")
-        self._model_name = model_name
+        if not os.getenv("MODEL_NAME"):
+            raise ValueError("MODEL_NAME environment variable must be set (a model such as claude-sonnet-5.5, or a size: small, medium or large)")
+        model_name = configured_model_name()
+
+        # The model to use now: MODEL_NAME itself, or the next model of its size when the provider has retired it
+        # (resolve_model logs a warning then, and GET /model says so).
+        try:
+            resolved = resolve_model(model_name)
+        except RuntimeError as e:
+            raise ValueError(f"MODEL_NAME {model_name} cannot be used: {e}") from e
+
+        logger.info(f"Using model: {resolved} (MODEL_NAME is {model_name})")
+        self._model_name = resolved
 
     def build_config(self, base_config: dict | None = None) -> dict:
         """

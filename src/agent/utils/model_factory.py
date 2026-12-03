@@ -1,6 +1,6 @@
 import os
 import logging
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Callable
 from dataclasses import dataclass
 
 from langchain_openai import ChatOpenAI
@@ -9,9 +9,12 @@ from langchain_ollama import ChatOllama
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_openai import OpenAIEmbeddings
 from langchain_core.embeddings import Embeddings
+from langchain_core.runnables import Runnable, RunnableLambda
 from enum import StrEnum
 
 from dotenv import load_dotenv
+
+from agent.utils import model_availability
 
 load_dotenv()
 
@@ -78,7 +81,7 @@ MODEL_CONFIGS = {
     
     # Anthropic models. Current: Sonnet 5.5, Opus 5.5, Haiku 5.5. These reject temperature/top_p/top_k and forced
     # tool_choice ("any"/"tool"), so no temperature is sent to Anthropic (see _create_model) and tools are bound
-    # with tool_choice "auto". Sonnet 4 is retired; Sonnet 4.5 is deprecated and retires on 2026-11-30.
+    # with tool_choice "auto". Sonnet 4 and Sonnet 4.5 are retired.
     "claude-sonnet-5.5": ModelConfig(
         "claude-sonnet-5-5",
         LLMProviders.ANTHROPIC,
@@ -105,21 +108,6 @@ MODEL_CONFIGS = {
         default_max_tokens=16384,
         betas=_PRESERVED_THINKING_BETAS,
         thinking=_DROP_INVALIDATED_THINKING,
-    ),
-    "claude-sonnet-4.5": ModelConfig(
-        "claude-sonnet-4-5-20250929",
-        LLMProviders.ANTHROPIC,
-        "ANTHROPIC_API_KEY",
-        context_window=200000,
-        default_max_tokens=16384
-    ),
-    "claude-sonnet-4.5-1m": ModelConfig(
-        "claude-sonnet-4-5-20250929",
-        LLMProviders.ANTHROPIC,
-        "ANTHROPIC_API_KEY",
-        context_window=1000000,
-        default_max_tokens=16384,
-        betas=["context-1m-2025-08-07"],
     ),
     "claude-haiku-4.5": ModelConfig(
         "claude-haiku-4-5-20251001",
@@ -181,24 +169,98 @@ class ModelFactory:
     
     def __init__(self):
         self._model_cache: Dict[str, BaseChatModel] = {}
-        self._available_models_cache: Dict[str, List[str]] = {}
-    
-    def _check_model_availability(self, model_name: str) -> bool:
-        """Check if a model is available (has required API keys, etc.)"""
+        # For each name asked for (a model or a size), the model last chosen, so a change is logged once
+        self._chosen: Dict[str, str] = {}
+
+    def _unavailable_reason(self, model_name: str) -> Optional[str]:
+        """Why a model cannot be used now, or None when it can."""
         if model_name not in MODEL_CONFIGS:
-            return False
-            
+            return f"{model_name} is not a model Opey knows"
         config = MODEL_CONFIGS[model_name]
-        
-        # For Ollama, assume available (could ping the server in future)
         if config.provider == LLMProviders.OLLAMA:
-            return True
-            
-        # Check if required API key is available
+            # A local Ollama is used only when it is set up: chosen as the provider, or given an address.
+            if (os.getenv("MODEL_PROVIDER") or "").strip().strip("\"'").lower() == "ollama" or os.getenv("OLLAMA_BASE_URL"):
+                return None
+            return "Ollama is not set up (MODEL_PROVIDER is not ollama and OLLAMA_BASE_URL is not set)"
         if config.api_key_env and not os.getenv(config.api_key_env):
-            return False
-            
-        return True
+            return f"{config.api_key_env} is not set"
+        # The provider's own list of models: a model it no longer lists has been retired (or this key may not use it).
+        offered = model_availability.offered_models(config.provider.value)
+        if offered is None:
+            return None
+        # A list with none of the models Opey knows says more about the list than about the models (a proxy, or a
+        # change in how the provider names them): then nothing is ruled out, rather than every model at once.
+        known = {other.model_id for other in MODEL_CONFIGS.values() if other.provider == config.provider}
+        if not offered & known:
+            return None
+        if config.model_id not in offered:
+            return f"{config.provider.value} no longer offers {config.model_id}"
+        return None
+
+    def _check_model_availability(self, model_name: str) -> bool:
+        """Whether a model can be used now: Opey knows it, its key is set and its provider still offers it."""
+        return self._unavailable_reason(model_name) is None
+
+    def _candidates(self, model_name: str) -> List[str]:
+        """The models to try for a name, in order: a size's list, or the model and then the rest of its size's list."""
+        if model_name in MODEL_SIZE_FALLBACKS:
+            return list(MODEL_SIZE_FALLBACKS[model_name])
+        # The size whose list puts this model nearest the front is the one it stands for.
+        sizes = [size for size, names in MODEL_SIZE_FALLBACKS.items() if model_name in names]
+        if not sizes:
+            return [model_name]
+        size = min(sizes, key=lambda name: MODEL_SIZE_FALLBACKS[name].index(model_name))
+        return list(dict.fromkeys([model_name, *MODEL_SIZE_FALLBACKS[size]]))
+
+    def resolve(self, model_name: str, use_fallbacks: bool = True) -> str:
+        """The model to use for a name (a model or a size): the first that can be used now.
+
+        A model the provider has retired is passed over for the next one in its size's list, with a warning in the
+        log, so Opey keeps working; GET /model and /status say which model is in use and why.
+        """
+        candidates = self._candidates(model_name)
+        if not use_fallbacks:
+            candidates = candidates[:1]
+        reasons = []
+        for candidate in candidates:
+            reason = self._unavailable_reason(candidate)
+            if reason is None:
+                if self._chosen.get(model_name) != candidate:
+                    if candidate != candidates[0]:
+                        logger.warning(f"Using {candidate} for {model_name}, because {'; '.join(reasons)}")
+                    else:
+                        logger.info(f"Using {candidate} for {model_name}")
+                    self._chosen[model_name] = candidate
+                return candidate
+            reasons.append(reason)
+        raise RuntimeError(f"No model can be used for '{model_name}': {'; '.join(reasons)}")
+
+    def describe(self, model_name: str) -> Dict[str, Any]:
+        """What Opey uses for a name, for GET /model, /status and Telemetry: never raises."""
+        candidates = self._candidates(model_name)
+        try:
+            chosen = self.resolve(model_name)
+        except RuntimeError as error:
+            return {"configured": model_name, "model": None, "model_id": None, "provider": None,
+                    "fallback": False, "reason": str(error)}
+        config = MODEL_CONFIGS[chosen]
+        preferred = candidates[0]
+        fallback = chosen != preferred
+        reason = None
+        if fallback:
+            reasons = [self._unavailable_reason(name) for name in candidates[:candidates.index(chosen)]]
+            reason = "; ".join(r for r in reasons if r)
+        return {
+            "configured": model_name,
+            "model": chosen,
+            "model_id": config.model_id,
+            "provider": config.provider.value,
+            "fallback": fallback,
+            "reason": reason,
+            "models_checked": model_availability.why_unknown(config.provider.value) is None
+            if config.provider != LLMProviders.OLLAMA else False,
+            "models_not_checked_because": model_availability.why_unknown(config.provider.value),
+        }
     
     def _check_embedding_model_availability(self, model_name: str) -> bool:
         """Check if an embedding model is available"""
@@ -242,29 +304,15 @@ class ModelFactory:
 
     
     def get_available_models(self, provider: Optional[LLMProviders] = None) -> List[str]:
-        """Get list of available models based on current environment"""
-        cache_key = provider.value if provider else "all"
-        
-        if cache_key not in self._available_models_cache:
-            if provider:
-                available = [
-                    model for model, cfg in MODEL_CONFIGS.items() 
-                    if cfg.provider == provider and self._check_model_availability(model)
-                ]
-            else:
-                available = [
-                    model for model in MODEL_CONFIGS.keys() 
-                    if self._check_model_availability(model)
-                ]
-            
-            if not available:
-                provider_msg = f" for provider '{provider}'" if provider else ""
-                raise RuntimeError(f"No available models found{provider_msg}. Please check your API key configurations.")
-            
-            self._available_models_cache[cache_key] = available
-            logger.debug(f"Cached {len(available)} available models for provider: {cache_key}")
-        
-        return self._available_models_cache[cache_key]
+        """The models that can be used now, optionally for one provider. Not kept: the providers' lists are, for an hour."""
+        available = [
+            model for model, cfg in MODEL_CONFIGS.items()
+            if (provider is None or cfg.provider == provider) and self._check_model_availability(model)
+        ]
+        if not available:
+            provider_msg = f" for provider '{provider}'" if provider else ""
+            raise RuntimeError(f"No available models found{provider_msg}. Please check your API key configurations.")
+        return available
     
     def _create_model(self, model_name: str, **kwargs) -> BaseChatModel:
         """Create a model instance"""
@@ -336,43 +384,28 @@ class ModelFactory:
             cache: Whether to cache the model instance
             **kwargs: Additional parameters for the model
         """
-        cache_key = f"{model_name}:{hash(frozenset(kwargs.items()))}"
-        
-        if cache and cache_key in self._model_cache:
-            return self._model_cache[cache_key]
-        
-        # If it's a size category, get the fallback list
-        if model_name in MODEL_SIZE_FALLBACKS:
-            candidates = MODEL_SIZE_FALLBACKS[model_name]
-        else:
-            candidates = [model_name]
-        
-        # If not using fallbacks, only try the first candidate
-        if not use_fallbacks:
-            candidates = candidates[:1]
-        
-        available_models = self.get_available_models()
-        
-        for candidate in candidates:
-            if candidate in available_models:
-                try:
-                    model = self._create_model(candidate, **kwargs)
-                    logger.info(f"Successfully created model: {candidate}")
-                    
-                    if cache:
-                        self._model_cache[cache_key] = model
-                    
-                    return model
-                    
-                except Exception as e:
-                    logger.warning(f"Failed to create model {candidate}: {e}")
-                    continue
-        
-        raise RuntimeError(
-            f"No available models found for '{model_name}'. "
-            f"Available models: {available_models}. "
-            f"Tried: {candidates}"
-        )
+        # The model is chosen again on every call (the providers' lists are kept for an hour), so a model retired
+        # while Opey runs is replaced the next time one is asked for.
+        candidates = self._candidates(model_name) if use_fallbacks else self._candidates(model_name)[:1]
+        start = candidates.index(self.resolve(model_name, use_fallbacks))
+
+        for candidate in candidates[start:]:
+            if not self._check_model_availability(candidate):
+                continue
+            cache_key = f"{candidate}:{hash(frozenset(kwargs.items()))}"
+            if cache and cache_key in self._model_cache:
+                return self._model_cache[cache_key]
+            try:
+                model = self._create_model(candidate, **kwargs)
+                logger.info(f"Successfully created model: {candidate}")
+                if cache:
+                    self._model_cache[cache_key] = model
+                return model
+            except Exception as e:
+                logger.warning(f"Failed to create model {candidate}: {e}")
+                continue
+
+        raise RuntimeError(f"No model could be created for '{model_name}'. Tried: {candidates[start:]}")
     
     def list_models_by_provider(self) -> Dict[str, List[str]]:
         """List available models grouped by provider"""
@@ -499,3 +532,37 @@ def get_llm(size: str, **kwargs) -> BaseChatModel:
     """Legacy function for backward compatibility"""
     logger.warning("get_llm() is deprecated. Use get_model() instead.")
     return get_model(size, **kwargs)
+
+def configured_model_name() -> str:
+    """The model or size Opey is set to use (MODEL_NAME), "medium" when it is not set."""
+    return (os.getenv("MODEL_NAME") or "medium").strip().strip("\"'")
+
+
+def resolve_model(model_name: str) -> str:
+    """The model to use now for a model or size name, passing over any its provider no longer offers."""
+    return model_factory.resolve(model_name)
+
+
+def describe_model(model_name: Optional[str] = None) -> Dict[str, Any]:
+    """Which model Opey uses for a name (MODEL_NAME by default), and why when it is not the one configured."""
+    return model_factory.describe(model_name or configured_model_name())
+
+
+def current_model(model_name: str, configure: Optional[Callable[[BaseChatModel], Runnable]] = None, **kwargs) -> Runnable:
+    """A runnable that picks the model each time it runs, for chains built once when Opey starts.
+
+    A model built at start-up would keep calling a retired model until Opey restarts; this one moves to the next
+    model in the size's list as soon as the provider stops listing it. `configure` wraps the model, for example
+    with .with_structured_output(...).
+    """
+    def pick() -> Runnable:
+        model = get_model(model_name, **kwargs)
+        return configure(model) if configure else model
+
+    def run(value, config=None):
+        return pick().invoke(value, config)
+
+    async def run_async(value, config=None):
+        return await pick().ainvoke(value, config)
+
+    return RunnableLambda(run, afunc=run_async, name=f"current_model({model_name})")

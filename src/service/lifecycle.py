@@ -40,6 +40,18 @@ async def periodic_cancellation_cleanup(interval_seconds: int = 300):
         
         await asyncio.sleep(interval_seconds)
 
+async def periodic_model_check(interval_seconds: int = 3600):
+    """Check every hour that the configured model is still offered. When the provider has retired it, the next
+    model of its size is used from then on, and the change is logged as a warning (which a monitor such as Senti
+    reads from the log cache)."""
+    from agent.utils.model_factory import describe_model
+    while True:
+        try:
+            await asyncio.to_thread(describe_model)
+        except Exception as e:
+            logger.warning(f"Model check failed: {type(e).__name__}: {e}")
+        await asyncio.sleep(interval_seconds)
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Initialize redis client
@@ -58,6 +70,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     cleanup_task = asyncio.create_task(periodic_orchestrator_cleanup())
     cancellation_cleanup_task = asyncio.create_task(periodic_cancellation_cleanup())
+    model_check_task = asyncio.create_task(periodic_model_check())
     
     # Ensures that the checkpointer is created and closed properly, and that only this one is used
     # for the whole app. Checkpoints (each conversation's working state) are kept in a local SQLite file.
@@ -74,6 +87,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Cancel cleanup tasks during shutdown
     cleanup_task.cancel()
     cancellation_cleanup_task.cancel()
+    model_check_task.cancel()
     try:
         await cleanup_task
     except asyncio.CancelledError:

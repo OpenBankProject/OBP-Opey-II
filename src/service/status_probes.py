@@ -160,7 +160,18 @@ async def _probe_llm() -> dict[str, Any]:
     # Up only when the configured provider's key is real and the provider accepts it: a placeholder key is down.
     # The provider is asked only to list its models (no tokens, no cost), and llm_status caches the answer for
     # minutes, so this public endpoint cannot amplify traffic to an LLM API.
-    return await llm_status()
+    result = await llm_status()
+    # Which model is in use, and whether Opey had to move off the configured one (see GET /model)
+    from agent.utils.model_factory import describe_model
+    model = await asyncio.to_thread(describe_model)
+    result["model"] = model["model_id"]
+    result["configured_model"] = model["configured"]
+    result["model_fallback"] = model["fallback"]
+    if model["reason"]:
+        result["model_detail"] = model["reason"]
+    if model["model"] is None:
+        result["up"] = False
+    return result
 
 
 def _get_version() -> str:
@@ -233,6 +244,10 @@ def render_status_html(status: dict[str, Any]) -> str:
             extras.append(f"OBP-MCP auth: {data['obp_mcp_outbound_auth_via']}")
         if "detail" in data:
             extras.append(str(data["detail"]))
+        if data.get("model"):
+            extras.append(f"model: {data['model']}")
+        if data.get("model_fallback"):
+            extras.append(f"instead of {data.get('configured_model')}: {data.get('model_detail')}")
         extra_text = html.escape(" · ".join(extras)) if extras else ""
         rows.append(
             f'<tr><td><span class="dot {dot}"></span>{html.escape(name)}</td>'

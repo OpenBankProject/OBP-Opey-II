@@ -39,6 +39,20 @@ async def get_status(request: Request) -> Response:
         return HTMLResponse(render_status_html(status))
     return JSONResponse(status)
 
+@router.get("/model")
+async def get_model_in_use() -> Response:
+    """Public: which model Opey uses, so people and monitors (Senti, the Portal) can see it.
+
+    "configured" is MODEL_NAME (a model or a size), "model" and "model_id" the model in use. "fallback" is true when
+    the provider no longer offers the configured model (or it cannot be used) and Opey moved to the next model of its
+    size; "reason" says why. The providers' lists of models are kept for an hour, so this asks them at most hourly.
+    """
+    import asyncio
+    from agent.utils.model_factory import describe_model
+    description = await asyncio.to_thread(describe_model)
+    return JSONResponse(description, headers={"Cache-Control": "no-store"})
+
+
 @router.get("/mermaid_diagram", dependencies=[Depends(session_cookie)])
 async def get_mermaid_diagram(opey_session: Annotated[OpeySession, Depends(get_opey_session)]) -> FileResponse:
     svg_path = Path("../resources/mermaid_diagram.svg")

@@ -4,7 +4,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.output_parsers import StrOutputParser
 from langchain_openai import ChatOpenAI
 
-from agent.utils.model_factory import get_model
+from agent.utils.model_factory import current_model
 
 from pydantic import BaseModel, Field
 import os
@@ -180,7 +180,8 @@ query_formulator_prompt_template = ChatPromptTemplate.from_messages(
     ]
 )
 
-query_formulator_llm = get_model(model_name='medium', temperature=0).with_structured_output(QueryFormulatorOutput, method="json_schema")
+# Picked each time the chain runs, so a model the provider retires is replaced without a restart
+query_formulator_llm = current_model('medium', lambda model: model.with_structured_output(QueryFormulatorOutput, method="json_schema"), temperature=0)
 query_formulator_chain = query_formulator_prompt_template | query_formulator_llm
 
 
@@ -216,5 +217,6 @@ such as a relevant bank ID user ID, or some other peice of data that is importan
     ]
 )
 
-conversation_summarizer_llm = get_model(model_name=os.getenv("MODEL_NAME", "medium"), temperature=0)
+# Picked each time the chain runs, so a model the provider retires is replaced without a restart
+conversation_summarizer_llm = current_model(os.getenv("MODEL_NAME", "medium"), temperature=0)
 conversation_summarizer_chain = conversation_summarizer_system_prompt_template | conversation_summarizer_llm | StrOutputParser()
