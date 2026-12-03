@@ -1,3 +1,4 @@
+import os
 import logging
 import asyncio
 from typing import AsyncGenerator
@@ -77,7 +78,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # If we ever store them in OBP-API instead (as dynamic entities), Opey should do it as a Platform App:
     # its own Consumer, holding the Roles it needs as Scopes, with an application token. Not an admin
     # username and password.
-    async with AsyncSqliteSaver.from_conn_string('checkpoints.db') as sql_checkpointer:
+    async with AsyncSqliteSaver.from_conn_string(os.getenv('CHECKPOINT_DB_PATH', 'checkpoints.db')) as sql_checkpointer:
         checkpointers['aiosql'] = sql_checkpointer
         yield
 
