@@ -189,3 +189,4 @@ simon_opeyII_env
 
 # Zed editor settings, which open_dev_env writes for each project
 .zed/
+DO_NOT_COMMIT/
