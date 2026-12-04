@@ -341,20 +341,6 @@ When connecting to an OAuth-protected server:
 5. **Storage**: Securely stores tokens based on `storage_type`
 6. **Refresh**: Automatically refreshes expired tokens
 
-##### Dependencies
-
-OAuth support requires optional dependencies:
-
-```bash
-# For OAuth support
-pip install fastmcp
-
-# For encrypted disk storage
-pip install cryptography
-```
-
-If not installed, OAuth servers will be skipped with a warning.
-
 #### Example: Multiple Servers with Different Auth Methods
 
 ```json

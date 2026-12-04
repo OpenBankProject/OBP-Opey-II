@@ -2,11 +2,11 @@
  "about": "Written by obp-api-contract/snapshot.py; do not edit by hand.",
  "obp_api": {
   "https://k8s.openbankproject.com": {
-   "version": "v5.1.0",
+   "version": "v7.0.0",
    "git_commit": "474d4bcc554f1d8e9516e12d85be121d92410aa5"
   }
  },
- "taken_at": "2026-11-19T10:09:48Z",
+ "taken_at": "2026-12-04T09:06:44Z",
  "endpoints": [
   {
    "verb": "GET",
@@ -59,6 +59,27 @@
     "resource_docs_requires_role",
     "version",
     "version_status"
+   ]
+  },
+  {
+   "verb": "GET",
+   "path": "/obp/v7.0.0/banks/BANK_ID/my/roles/ROLE_NAME",
+   "docs_from": "https://k8s.openbankproject.com",
+   "operation_id": "OBPv7.0.0-getMyRole",
+   "documented_path": "/obp/v7.0.0/banks/BANK_ID/my/roles/ROLE_NAME",
+   "fields": [
+    "allowed_for_auth_modes",
+    "allowed_for_auth_modes[]",
+    "bank_id",
+    "caller",
+    "caller.application_only",
+    "caller.consumer_id",
+    "caller.user_id",
+    "held_by",
+    "held_by.consumer",
+    "held_by.user",
+    "role_name",
+    "scopes_required"
    ]
   }
  ]
