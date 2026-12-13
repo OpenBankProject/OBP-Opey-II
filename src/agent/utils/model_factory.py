@@ -14,7 +14,7 @@ from enum import StrEnum
 
 from dotenv import load_dotenv
 
-from agent.utils import model_availability
+from agent.utils import gatey, model_availability
 
 load_dotenv()
 
@@ -182,6 +182,12 @@ class ModelFactory:
             if (os.getenv("MODEL_PROVIDER") or "").strip().strip("\"'").lower() == "ollama" or os.getenv("OLLAMA_BASE_URL"):
                 return None
             return "Ollama is not set up (MODEL_PROVIDER is not ollama and OLLAMA_BASE_URL is not set)"
+        if config.provider == LLMProviders.ANTHROPIC and gatey.gatey_url():
+            # Through Gatey, Opey sends its own OBP token rather than an Anthropic key; Gatey does not list models.
+            from auth.service_token import service_token_provider
+            if not service_token_provider.is_configured():
+                return "GATEY_URL is set, but Opey has no OBP token to send to Gatey (OPEY_OIDC_TOKEN_URL, OPEY_OIDC_CLIENT_ID and OPEY_OIDC_CLIENT_SECRET)"
+            return None
         if config.api_key_env and not os.getenv(config.api_key_env):
             return f"{config.api_key_env} is not set"
         # The provider's own list of models: a model it no longer lists has been retired (or this key may not use it).
@@ -355,6 +361,10 @@ class ModelFactory:
             anthropic_kwargs.setdefault("max_tokens", kwargs.get("max_tokens", config.default_max_tokens))
             if config.thinking is not None:
                 anthropic_kwargs.setdefault("thinking", config.thinking)
+            if gatey.gatey_url():
+                # Through Gatey: Opey's OBP token on each request, and no Anthropic key (see agent/utils/gatey.py).
+                logger.info(f"{config.model_id} is called through Gatey at {gatey.anthropic_base_url()}")
+                return gatey.gatey_chat_anthropic(model_name=config.model_id, **anthropic_kwargs)
             return ChatAnthropic(
                 model_name=config.model_id,
                 api_key=os.getenv(config.api_key_env),

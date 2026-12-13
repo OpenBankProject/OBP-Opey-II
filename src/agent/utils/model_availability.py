@@ -93,6 +93,9 @@ def _answer(provider: str) -> _Answer:
     if provider not in _KEY_ENV:
         # Ollama and other local providers have no list to check.
         return _Answer(None, f"{provider} models are not checked", 0.0, float("inf"))
+    if provider == "anthropic" and os.getenv("GATEY_URL", "").strip().strip("\"'"):
+        # Through Gatey, Opey has no Anthropic key to list models with, and Gatey does not list them.
+        return _Answer(None, "Opey calls Anthropic's models through Gatey, which does not list them", 0.0, float("inf"))
     with _lock:
         cached = _answers.get(provider)
         if cached and cached.expires_at > time.monotonic():

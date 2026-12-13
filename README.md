@@ -92,6 +92,15 @@ MODEL_NAME="claude-sonnet-5.5"
 ```
 Just note that the provider must match the MODEL_NAME i.e. you cannot use MODEL_PROVDER="anthropic" and MODEL_NAME="gpt-4.1"
 
+### Calling the models through Gatey
+Gatey, the OBP AI Gateway, lets OBP-API decide whether Opey may call a model and how much. To use it, set:
+
+```env
+GATEY_URL="http://localhost:8095"
+```
+
+Opey then calls Anthropic's models at Gatey (`GATEY_URL/gatey/v1/messages`) instead of directly. It sends its own OBP token, the client-credentials token it also uses for MCP servers (`OPEY_OIDC_TOKEN_URL`, `OPEY_OIDC_CLIENT_ID` and `OPEY_OIDC_CLIENT_SECRET`), fresh on each request, and no Anthropic key: Gatey uses its own. In OBP-API, Opey's Consumer needs the Role `CanUseGatey` at `SYS` as a Scope, and must be a Platform App. Gatey limits on the Consumer cap how many tokens Opey may use. `/status` then reports whether Gatey lets Opey in, rather than checking an Anthropic key.
+
 ### Adding a new LLM
 Not all LLMs are supported by default, they need to be manually added in the config.
 If you want to add a new model, edit `MODEL_CONFIGS` in `./src/agent/utils/model_factory.py`

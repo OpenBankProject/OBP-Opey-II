@@ -1,5 +1,5 @@
 """
-Client-credentials service token: authenticates Opey ITSELF to MCP servers.
+Client-credentials service token: authenticates Opey ITSELF to MCP servers, and to Gatey (see agent/utils/gatey.py).
 
 Per the auth contract (OBP-Frontend/for_team_opey_mcp_auth_contract.md):
 service identity = the service's own credential; user identity = the consent,
@@ -19,6 +19,7 @@ import time
 from typing import Optional
 
 import aiohttp
+import httpx
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +92,37 @@ class ClientCredentialsTokenProvider:
             logger.error(f"Service token fetch failed: {type(e).__name__}: {e}")
             return None
 
+        return self._remember(payload)
+
+    def get_token_blocking(self) -> Optional[str]:
+        """The same as get_token, for code that cannot await, such as a model's synchronous calls."""
+        config = self._config()
+        if config is None:
+            logger.warning("Service token requested but OPEY_OIDC_TOKEN_URL / OPEY_OIDC_CLIENT_ID / OPEY_OIDC_CLIENT_SECRET are not all set")
+            return None
+        if self._token and time.time() < self._expires_at - _EXPIRY_MARGIN_SECONDS:
+            return self._token
+        try:
+            response = httpx.post(
+                config["token_url"],
+                data={
+                    "grant_type": "client_credentials",
+                    "client_id": config["client_id"],
+                    "client_secret": config["client_secret"],
+                    **({"scope": config["scope"]} if config["scope"] else {}),
+                },
+                timeout=10.0,
+            )
+        except httpx.HTTPError as e:
+            logger.error(f"Service token fetch failed: {type(e).__name__}: {e}")
+            return None
+        if response.status_code != 200:
+            logger.error(f"Service token fetch failed: HTTP {response.status_code} from {config['token_url']}: {response.text[:300]}")
+            return None
+        return self._remember(response.json())
+
+    def _remember(self, payload: dict) -> Optional[str]:
+        """Keep the token from a token endpoint's answer until shortly before it expires, and return it."""
         access_token = payload.get("access_token")
         if not access_token:
             logger.error(f"Service token response had no access_token: keys={list(payload.keys())}")

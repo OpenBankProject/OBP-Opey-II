@@ -70,6 +70,10 @@ async def llm_status(check: Optional[KeyCheck] = None) -> dict[str, Any]:
     if provider not in _KEY_ENV:
         # Ollama and other local providers need no key; nothing to check here.
         return {"up": True, "provider": provider, "detail": "no API key needed"}
+    if provider == "anthropic":
+        from agent.utils import gatey
+        if gatey.gatey_url():
+            return await gatey_status()
     key = os.getenv(_KEY_ENV[provider])
     problem = key_problem(provider, key)
     if problem:
@@ -85,3 +89,49 @@ async def llm_status(check: Optional[KeyCheck] = None) -> dict[str, Any]:
     if not up:
         logger.warning(f"LLM key check: {detail}")
     return {"up": up, "provider": provider, "detail": detail}
+
+
+# Gatey's answer is kept as briefly as a key check's, so the public /status endpoint does not call Gatey on every visit.
+_gatey_verified: dict[str, tuple[bool, str, float]] = {}
+
+# A Gatey check: () -> (up, detail). Replaceable in tests.
+GateyCheck = Callable[[], Awaitable[tuple[bool, str]]]
+
+
+async def gatey_status(check: Optional[GateyCheck] = None) -> dict[str, Any]:
+    """{"up", "provider", "detail"} when Opey calls Anthropic through Gatey: whether Gatey lets Opey use it."""
+    from agent.utils import gatey
+    url = gatey.gatey_url()
+    now = time.monotonic()
+    cached = _gatey_verified.get(url)
+    if cached and cached[2] > now:
+        return {"up": cached[0], "provider": "anthropic through Gatey", "detail": cached[1]}
+    up, detail = await (check or check_gatey)()
+    _gatey_verified[url] = (up, detail, now + (_OK_TTL_SEC if up else _FAILED_TTL_SEC))
+    if not up:
+        logger.warning(f"Gatey check: {detail}")
+    return {"up": up, "provider": "anthropic through Gatey", "detail": detail}
+
+
+async def check_gatey() -> tuple[bool, str]:
+    """Ask Gatey who Opey is, with Opey's OBP token: free, and says whether Opey holds CanUseGatey."""
+    import aiohttp
+    from agent.utils import gatey
+    from auth.service_token import service_token_provider
+
+    token = await service_token_provider.get_token()
+    if not token:
+        return False, "Opey has no OBP token to send to Gatey"
+    url = f"{gatey.gatey_url()}/gatey/v1/caller"
+    try:
+        timeout = aiohttp.ClientTimeout(total=_CHECK_TIMEOUT_SEC)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(url, headers={"Authorization": f"Bearer {token}"}) as response:
+                if response.status != 200:
+                    return False, f"Gatey answered HTTP {response.status}"
+                caller = await response.json()
+    except Exception as e:
+        return False, f"could not reach Gatey: {type(e).__name__}"
+    if not caller.get("can_use_gatey"):
+        return False, "Gatey answers, but Opey may not use it: its Consumer needs the Role CanUseGatey at SYS, as a Scope, and must be a Platform App"
+    return True, "Opey may use Gatey"
