@@ -24,6 +24,21 @@
    ],
    "reads": [],
    "note": "Only the status code is checked: below 500 means OBP-API is up."
+  },
+  {
+   "verb": "GET",
+   "path": "/obp/v7.0.0/banks/BANK_ID/my/roles/ROLE_NAME",
+   "source": "src/utils/monitoring.py",
+   "needles": [
+    "f\"{obp_base_url}/obp/v7.0.0/banks/SYS/my/roles/{role}\""
+   ],
+   "reads": [
+    "allowed"
+   ],
+   "undocumented_fields": [
+    "allowed"
+   ],
+   "note": "Asks whether the caller's token may use one system Role (BANK_ID is SYS), to guard /monitoring for Senti. A 401 means unauthorized, any other failure or allowed not true means forbidden. allowed is in the OBP-API source (MyRoleJsonV700) but not yet in the resource docs of the deployment the snapshot was taken from."
   }
  ]
 }
