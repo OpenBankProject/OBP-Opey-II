@@ -15,6 +15,11 @@ logger = logging.getLogger('__main__.' + __name__)
 # The OBP-API call that tells who a Consent-Id or a bearer token belongs to. Its version is written here, not read
 # from a setting: Opey only calls OBP-API on v5.1.0 or newer.
 CURRENT_USER_PATH = '/obp/v5.1.0/users/current'
+# The person's own Consents, each with its consent reference id: what Opey logs to name a Consent, because a consent id
+# is a credential and is never logged. Get Consent By Consent Id (v5.1.0) does not return the consent reference id.
+MY_CONSENTS_PATH = '/obp/v5.1.0/my/consents'
+MY_CONSENTS_PAGE = 50
+MY_CONSENTS_MAX_PAGES = 10
 
 class BaseAuth():
     def __init__(self, async_requests_client: Optional[aiohttp.ClientSession] = None):
@@ -89,8 +94,40 @@ class OBPConsentAuth(BaseAuth):
             raise ValueError('OBP_CONSUMER_KEY not set in environment variables')
         
         self.current_user_url = self.base_uri + CURRENT_USER_PATH
-        
+        self.my_consents_url = self.base_uri + MY_CONSENTS_PATH
+
         self.current_user_id = None
+        # Names the Consent in logs; looked up once the Consent is checked (find_consent_reference_id)
+        self.consent_reference_id: str | None = None
+
+    async def find_consent_reference_id(self) -> str | None:
+        """
+        Look up the consent reference id of this Consent among the person's own Consents, and keep it, so logs can name
+        the Consent without its consent id. None when OBP-API does not list it; the lookup is never a reason to refuse.
+        """
+        if self.consent_reference_id or not self.token:
+            return self.consent_reference_id
+        client = await self.get_client()
+        headers = self.construct_headers(self.token)
+        for page in range(MY_CONSENTS_MAX_PAGES):
+            params = {'limit': str(MY_CONSENTS_PAGE), 'offset': str(page * MY_CONSENTS_PAGE)}
+            try:
+                async with client.get(self.my_consents_url, headers=headers, params=params) as response:
+                    if response.status != 200:
+                        logger.warning(f'Could not look up the consent reference id of this Consent: OBP-API answered {response.status}')
+                        return None
+                    consents = (await response.json()).get('consents', [])
+            except aiohttp.ClientError as error:
+                logger.warning(f'Could not look up the consent reference id of this Consent: {error}')
+                return None
+            match = next((c for c in consents if c.get('consent_id') == self.token), None)
+            if match:
+                self.consent_reference_id = match.get('consent_reference_id')
+                return self.consent_reference_id
+            if len(consents) < MY_CONSENTS_PAGE:
+                break
+        logger.warning('Could not look up the consent reference id of this Consent: it is not among the person\'s own Consents')
+        return None
 
     async def acheck_auth(self, token: str | None = None) -> bool:
         """
@@ -115,17 +152,16 @@ class OBPConsentAuth(BaseAuth):
 
         headers = self.construct_headers(token)
 
-        # DEBUG: Log consent validation attempt
-        masked_token = f"{token[:20]}...{token[-10:]}" if len(token) > 30 else token[:10] + "..." if len(token) > 10 else token
-        masked_consumer_key = f"{self.opey_consumer_key[:5]}...{self.opey_consumer_key[-5:]}" if self.opey_consumer_key and len(self.opey_consumer_key) > 10 else self.opey_consumer_key
+        # No part of the consent id is logged: it is a credential
         logger.debug(f"OBP consent validation - URL: {self.current_user_url}")
-        logger.debug(f"OBP consent validation - Headers (masked): {{'Consent-Id': '{masked_token}', 'Consumer-Key': '{masked_consumer_key}'}}")
 
         client = await self.get_client()
         async with client.get(self.current_user_url, headers=headers) as response:
             if response.status == 200:
                 response_data = await response.json()
                 logger.info(f'OBP consent check successful: {response_data}')
+                if token == self.token:
+                    await self.find_consent_reference_id()
                 logger.debug(f"OBP consent validation successful - Response headers: {dict(response.headers)}")
                 logger.debug(f"OBP consent validation successful - Full response: {response_data}")
                 return True
@@ -156,11 +192,8 @@ class OBPConsentAuth(BaseAuth):
             'Consumer-Key': consumer_key,
         }
 
-        # DEBUG: Log header construction
-        masked_token = f"{token[:20]}...{token[-10:]}" if len(token) > 30 else token[:10] + "..." if len(token) > 10 else token
-        masked_consumer_key = f"{self.opey_consumer_key[:5]}...{self.opey_consumer_key[-5:]}" if self.opey_consumer_key and len(self.opey_consumer_key) > 10 else self.opey_consumer_key
-        logger.debug(f"OBPConsentAuth headers constructed - Consumer-Key: {masked_consumer_key}")
-        logger.debug(f"OBPConsentAuth headers constructed - Token length: {len(token)} chars, masked: {masked_token}")
+        # No part of the consent id or the Consumer-Key is logged
+        logger.debug("OBPConsentAuth headers constructed")
 
         return headers
     

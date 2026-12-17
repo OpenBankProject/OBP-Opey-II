@@ -3,10 +3,10 @@
  "obp_api": {
   "https://k8s.openbankproject.com": {
    "version": "v7.0.0",
-   "git_commit": "474d4bcc554f1d8e9516e12d85be121d92410aa5"
+   "git_commit": "e0fa8fdc574d25c2f7cbb4734f01957342d8c0c1"
   }
  },
- "taken_at": "2026-12-04T09:06:44Z",
+ "taken_at": "2026-12-17T04:27:15Z",
  "endpoints": [
   {
    "verb": "GET",
@@ -32,6 +32,29 @@
     "views.list[].account_id",
     "views.list[].bank_id",
     "views.list[].view_id"
+   ]
+  },
+  {
+   "verb": "GET",
+   "path": "/obp/v5.1.0/my/consents",
+   "docs_from": "https://k8s.openbankproject.com",
+   "operation_id": "OBPv5.1.0-getMyConsents",
+   "documented_path": "/obp/v5.1.0/my/consents",
+   "fields": [
+    "consents",
+    "consents[]",
+    "consents[].api_standard",
+    "consents[].api_version",
+    "consents[].consent_id",
+    "consents[].consent_reference_id",
+    "consents[].consumer_id",
+    "consents[].created_by_user_id",
+    "consents[].jwt",
+    "consents[].jwt_expires_at",
+    "consents[].jwt_payload",
+    "consents[].last_action_date",
+    "consents[].last_usage_date",
+    "consents[].status"
    ]
   },
   {
@@ -68,8 +91,7 @@
    "operation_id": "OBPv7.0.0-getMyRole",
    "documented_path": "/obp/v7.0.0/banks/BANK_ID/my/roles/ROLE_NAME",
    "fields": [
-    "allowed_for_auth_modes",
-    "allowed_for_auth_modes[]",
+    "allowed",
     "bank_id",
     "caller",
     "caller.application_only",

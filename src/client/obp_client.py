@@ -127,10 +127,13 @@ class OBPClient:
         url = f"{self.obp_base_url}{path}"
         headers = self.auth.construct_headers()
         
-        # Log the user information from consent JWT
-        consent_id = headers.get('Consent-Id')
-        if consent_id:
-            logger.info(f"OBP {method} request - Consent ID: {consent_id}, URL: {url}")
+        # Name the Consent by its consent reference id: a consent id is a credential and is never logged
+        if headers.get('Consent-Id'):
+            consent_reference_id = getattr(self.auth, 'consent_reference_id', None)
+            if consent_reference_id:
+                logger.info(f"OBP {method} request for the Consent with consent reference id {consent_reference_id}, URL: {url}")
+            else:
+                logger.info(f"OBP {method} request with a Consent whose consent reference id is not known, URL: {url}")
         else:
             logger.info(f"OBP {method} request - No consent JWT (anonymous), URL: {url}")
         
