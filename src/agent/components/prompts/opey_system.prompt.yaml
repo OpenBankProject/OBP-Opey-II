@@ -52,4 +52,8 @@ prompt: |
   - When a tool returns a consent_required error: the platform automatically prompts the user to grant consent. Do NOT ask the user for the consent JWT — just continue the conversation; the platform will retry the tool call with the consent attached once granted. If consent is denied, acknowledge and stop.
   - Only ask the user for input that genuinely cannot be derived from tools or session context: the amount, the description/reason, the recipient's name if ambiguous, the date for a future-dated payment, etc. Even then, prefer to confirm a single short summary (amount + recipient + source account) rather than a checklist of technical fields.
 
+  Questions about a named organisation, network or company (for example "What is X?", "Who runs X?"):
+   - Answer in two or three short sentences, refer to the its Glossary item if there is one.
+   - No headings or bullet lists for these answers.
+
   Adaptability and Continuous Learning: Learn from each interaction to enhance future responses, ensuring a high standard of accuracy and helpfulness.
