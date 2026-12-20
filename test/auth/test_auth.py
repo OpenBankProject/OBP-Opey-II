@@ -1,6 +1,6 @@
 import pytest
 import os
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from pathlib import Path
 import sys
 
@@ -49,6 +49,39 @@ class TestOBPConsentAuth:
         headers = auth.construct_headers("test-token")
         assert headers['Consent-Id'] == "test-token"
         assert headers['Consumer-Key'] == "test-key"
+
+    # With consumer_validation_method_for_consent=CLIENT_CREDENTIALS_TOKEN, OBP-API accepts a Consent only with the
+    # client-credentials token of the app the Consent was given to: Opey sends its own with every consent call.
+    @patch.dict(os.environ, {'OBP_BASE_URL': 'https://test.com', 'OBP_CONSUMER_KEY': 'test-key'})
+    @pytest.mark.asyncio
+    async def test_consent_headers_carry_opeys_client_credentials_token(self):
+        auth = OBPConsentAuth()
+        with patch('auth.auth.service_token_provider') as provider:
+            provider.is_configured.return_value = True
+            provider.get_token = AsyncMock(return_value='opey-service-token')
+            headers = await auth.aconstruct_headers("test-token")
+        assert headers == {'Consent-Id': "test-token", 'Consumer-Key': "test-key", 'Authorization': 'Bearer opey-service-token'}
+
+    @patch.dict(os.environ, {'OBP_BASE_URL': 'https://test.com', 'OBP_CONSUMER_KEY': 'test-key'})
+    @pytest.mark.asyncio
+    async def test_consent_headers_go_without_a_token_when_opey_has_none(self):
+        auth = OBPConsentAuth()
+        with patch('auth.auth.service_token_provider') as provider:
+            provider.is_configured.return_value = False
+            provider.get_token = AsyncMock()
+            headers = await auth.aconstruct_headers("test-token")
+        assert 'Authorization' not in headers
+        provider.get_token.assert_not_called()
+
+    @patch.dict(os.environ, {'OBP_BASE_URL': 'https://test.com', 'OBP_CONSUMER_KEY': 'test-key'})
+    @pytest.mark.asyncio
+    async def test_consent_headers_go_without_a_token_when_the_fetch_fails(self):
+        auth = OBPConsentAuth()
+        with patch('auth.auth.service_token_provider') as provider:
+            provider.is_configured.return_value = True
+            provider.get_token = AsyncMock(return_value=None)
+            headers = await auth.aconstruct_headers("test-token")
+        assert 'Authorization' not in headers
 
 
 class TestUsageTracker:

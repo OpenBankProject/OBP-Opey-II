@@ -10,6 +10,8 @@ from typing import Dict, Optional
 from dotenv import load_dotenv
 load_dotenv()
 
+from auth.service_token import service_token_provider
+
 logger = logging.getLogger('__main__.' + __name__)
 
 # The OBP-API call that tells who a Consent-Id or a bearer token belongs to. Its version is written here, not read
@@ -45,6 +47,12 @@ class BaseAuth():
         Constructs the nessecary HTTP auth headers for a given auth method
         """
         raise NotImplementedError
+
+    async def aconstruct_headers(self, token: Optional[str] = None) -> Dict[str, str]:
+        """
+        The same headers, for code that can await: a method that needs to fetch something for its headers overrides it.
+        """
+        return self.construct_headers(token)
     
     # Asynchronous method to check if the token is valid
     async def acheck_auth(self, token: Optional[str] = None) -> bool:
@@ -108,7 +116,7 @@ class OBPConsentAuth(BaseAuth):
         if self.consent_reference_id or not self.token:
             return self.consent_reference_id
         client = await self.get_client()
-        headers = self.construct_headers(self.token)
+        headers = await self.aconstruct_headers(self.token)
         for page in range(MY_CONSENTS_MAX_PAGES):
             params = {'limit': str(MY_CONSENTS_PAGE), 'offset': str(page * MY_CONSENTS_PAGE)}
             try:
@@ -150,7 +158,7 @@ class OBPConsentAuth(BaseAuth):
         
         assert token is not None  # Type narrowing for type checker
 
-        headers = self.construct_headers(token)
+        headers = await self.aconstruct_headers(token)
 
         # No part of the consent id is logged: it is a credential
         logger.debug(f"OBP consent validation - URL: {self.current_user_url}")
@@ -196,6 +204,20 @@ class OBPConsentAuth(BaseAuth):
         logger.debug("OBPConsentAuth headers constructed")
 
         return headers
+
+    async def aconstruct_headers(self, token: str | None = None) -> Dict[str, str]:
+        """
+        The consent headers with Opey's own client-credentials token, which proves to OBP-API that Opey, the app the
+        Consent was given to, is the one presenting it. OBP-API needs this proof when its
+        consumer_validation_method_for_consent is CLIENT_CREDENTIALS_TOKEN, and otherwise ignores the token here.
+        Without OPEY_OIDC_TOKEN_URL, OPEY_OIDC_CLIENT_ID and OPEY_OIDC_CLIENT_SECRET the headers go without it.
+        """
+        headers = self.construct_headers(token)
+        if service_token_provider.is_configured():
+            service_token = await service_token_provider.get_token()
+            if service_token:
+                headers['Authorization'] = f'Bearer {service_token}'
+        return headers
     
     async def get_current_user(self, token: str | None = None) -> Optional[dict]:
         """
@@ -215,7 +237,7 @@ class OBPConsentAuth(BaseAuth):
         
         assert token is not None  # Type narrowing for type checker
 
-        headers = self.construct_headers(token)
+        headers = await self.aconstruct_headers(token)
 
         client = await self.get_client()
         async with client.get(self.current_user_url, headers=headers) as response:
@@ -260,7 +282,7 @@ class OBPBearerAuth(BaseAuth):
 
         assert token is not None
 
-        headers = self.construct_headers(token)
+        headers = await self.aconstruct_headers(token)
 
         masked_token = f"{token[:10]}...{token[-5:]}" if len(token) > 15 else token[:5] + "..."
         logger.debug(f"OBP bearer validation - URL: {self.current_user_url}")
@@ -287,7 +309,7 @@ class OBPBearerAuth(BaseAuth):
 
         assert token is not None
 
-        headers = self.construct_headers(token)
+        headers = await self.aconstruct_headers(token)
 
         client = await self.get_client()
         async with client.get(self.current_user_url, headers=headers) as response:

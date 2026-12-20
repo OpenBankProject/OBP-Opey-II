@@ -125,7 +125,7 @@ class OBPClient:
         """
         check_obp_api_version(path)
         url = f"{self.obp_base_url}{path}"
-        headers = self.auth.construct_headers()
+        headers = await self.auth.aconstruct_headers()
         
         # Name the Consent by its consent reference id: a consent id is a credential and is never logged
         if headers.get('Consent-Id'):

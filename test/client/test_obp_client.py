@@ -19,6 +19,9 @@ class _Auth:
     def construct_headers(self, token=None):
         return {"Consent-Id": "consent-1", "Content-Type": "application/json"}
 
+    async def aconstruct_headers(self, token=None):
+        return self.construct_headers(token)
+
 
 class _Reply:
     def __init__(self, data, status):
