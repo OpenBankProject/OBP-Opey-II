@@ -14,7 +14,9 @@ from functools import cached_property
 from typing import Any, AsyncGenerator, Generator, Optional
 
 import anthropic
-import httpx
+# The HTTP library the Anthropic library's clients are built on: from anthropic 2, httpx2, a separate package whose
+# clients accept only its own Auth, not httpx's.
+import httpx2
 from langchain_anthropic import ChatAnthropic
 
 from auth.service_token import service_token_provider
@@ -44,14 +46,14 @@ class GateyTokenMissing(RuntimeError):
     """Opey has no OBP token to send to Gatey."""
 
 
-class GateyAuth(httpx.Auth):
+class GateyAuth(httpx2.Auth):
     """Puts Opey's current OBP service token on each request to Gatey."""
 
-    def sync_auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
+    def sync_auth_flow(self, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response, None]:
         request.headers["Authorization"] = f"Bearer {_required(service_token_provider.get_token_blocking())}"
         yield request
 
-    async def async_auth_flow(self, request: httpx.Request) -> AsyncGenerator[httpx.Request, httpx.Response]:
+    async def async_auth_flow(self, request: httpx2.Request) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
         request.headers["Authorization"] = f"Bearer {_required(await service_token_provider.get_token())}"
         yield request
 

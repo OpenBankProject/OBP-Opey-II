@@ -79,7 +79,7 @@ def test_an_async_model_call_also_carries_opeys_obp_token(fake_gatey):
 def test_without_a_token_the_call_fails_saying_why(fake_gatey, monkeypatch):
     monkeypatch.setattr(service_token_provider, "get_token_blocking", lambda: None)
     with pytest.raises(gatey.GateyTokenMissing):
-        gatey.GateyAuth().sync_auth_flow(__import__("httpx").Request("POST", "http://x")).__next__()
+        gatey.GateyAuth().sync_auth_flow(__import__("httpx2").Request("POST", "http://x")).__next__()
 
 
 def test_through_gatey_no_anthropic_key_is_needed_and_no_model_is_ruled_out(fake_gatey, monkeypatch):
