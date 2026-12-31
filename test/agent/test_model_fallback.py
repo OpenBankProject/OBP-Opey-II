@@ -91,3 +91,20 @@ def test_a_chain_built_at_start_up_picks_the_model_each_time(factory, monkeypatc
 class _Echo:
     def invoke(self, value, config=None):
         return value
+
+
+def test_a_model_opey_does_not_know_is_replaced_by_the_default_size(factory):
+    offering(ALL_CURRENT)
+    description = factory.describe("claude-sonnet-4.5")
+    # The first model of the default size, "medium"
+    assert description["model"] == "claude-sonnet-5.5"
+    assert description["fallback"] is True
+    assert "claude-sonnet-4.5 is not a model Opey knows" in description["reason"]
+
+
+def test_an_unset_model_name_means_the_default_size(monkeypatch):
+    from agent.utils.model_factory import DEFAULT_MODEL_SIZE, configured_model_name
+    monkeypatch.delenv("MODEL_NAME", raising=False)
+    assert configured_model_name() == DEFAULT_MODEL_SIZE == "medium"
+    monkeypatch.setenv("MODEL_NAME", '""')
+    assert configured_model_name() == "medium"

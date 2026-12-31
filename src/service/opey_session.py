@@ -242,8 +242,7 @@ class OpeySession:
 
         logger.info(f"Using model provider: {model_provider}")
         
-        if not os.getenv("MODEL_NAME"):
-            raise ValueError("MODEL_NAME environment variable must be set (a model such as claude-sonnet-5.5, or a size: small, medium or large)")
+        # MODEL_NAME, or the default size when it is not set
         model_name = configured_model_name()
 
         # The model to use now: MODEL_NAME itself, or the next model of its size when the provider has retired it

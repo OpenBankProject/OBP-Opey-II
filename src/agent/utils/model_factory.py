@@ -139,6 +139,9 @@ EMBEDDING_MODELS = {
     # Add more embedding models as needed
 }
 
+# The size Opey uses when MODEL_NAME is not set, and falls back to when MODEL_NAME names a model it does not know
+DEFAULT_MODEL_SIZE = "medium"
+
 # Define size categories with fallback chains
 MODEL_SIZE_FALLBACKS = {
     "small": [
@@ -214,7 +217,8 @@ class ModelFactory:
         # The size whose list puts this model nearest the front is the one it stands for.
         sizes = [size for size, names in MODEL_SIZE_FALLBACKS.items() if model_name in names]
         if not sizes:
-            return [model_name]
+            # A model in no size's list (one Opey does not know, or an old name): then the default size's list
+            return list(dict.fromkeys([model_name, *MODEL_SIZE_FALLBACKS[DEFAULT_MODEL_SIZE]]))
         size = min(sizes, key=lambda name: MODEL_SIZE_FALLBACKS[name].index(model_name))
         return list(dict.fromkeys([model_name, *MODEL_SIZE_FALLBACKS[size]]))
 
@@ -544,8 +548,8 @@ def get_llm(size: str, **kwargs) -> BaseChatModel:
     return get_model(size, **kwargs)
 
 def configured_model_name() -> str:
-    """The model or size Opey is set to use (MODEL_NAME), "medium" when it is not set."""
-    return (os.getenv("MODEL_NAME") or "medium").strip().strip("\"'")
+    """The model or size Opey is set to use (MODEL_NAME), DEFAULT_MODEL_SIZE when it is not set."""
+    return (os.getenv("MODEL_NAME") or "").strip().strip("\"'") or DEFAULT_MODEL_SIZE
 
 
 def resolve_model(model_name: str) -> str:
