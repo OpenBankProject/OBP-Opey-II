@@ -242,6 +242,9 @@ def render_status_html(status: dict[str, Any]) -> str:
             extras.append(f"test call: {data['test_call']}")
         if "obp_mcp_outbound_auth_via" in data:
             extras.append(f"OBP-MCP auth: {data['obp_mcp_outbound_auth_via']}")
+        # No model can be used: say why first, as it is why the row is down
+        if "configured_model" in data and not data.get("model") and data.get("model_detail"):
+            extras.append(str(data["model_detail"]))
         if "detail" in data:
             extras.append(str(data["detail"]))
         if data.get("model"):
