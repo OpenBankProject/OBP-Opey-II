@@ -6,7 +6,7 @@
 # build fails loudly when Chainguard's "latest" moves to the next Python minor.
 
 # ---- build stage: resolve dependencies into /app/.venv ----
-FROM cgr.dev/chainguard/python:latest-dev@sha256:c9e227728a89287915761e95a34202b24a1d0f025fba002b28541ce8d0c8ef25 AS builder
+FROM cgr.dev/chainguard/python:latest-dev@sha256:b9cabe396188a17d474a24306eef77ae8301e4364fa4f6104eec458ffb99eb10 AS builder
 
 USER root
 
@@ -28,7 +28,7 @@ RUN --mount=type=cache,target=$POETRY_CACHE_DIR \
  && mkdir -p /app/data
 
 # ---- runtime stage ----
-FROM cgr.dev/chainguard/python:latest@sha256:5ead6b6baafa42750708f927b9caf2d724b8cefe436c95eec76de4deb678c429 AS runtime
+FROM cgr.dev/chainguard/python:latest@sha256:eab23edc9a9c42351600f625c2270b784dd114dc90af8f0ae3ec37436f9f6af9 AS runtime
 
 ENV VIRTUAL_ENV=/app/.venv \
     PATH="/app/.venv/bin:/usr/bin:/bin" \
